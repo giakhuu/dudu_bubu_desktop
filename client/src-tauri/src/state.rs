@@ -1,8 +1,10 @@
 use std::sync::Mutex;
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_autostart::ManagerExt;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::settings::{self, Settings};
@@ -59,9 +61,17 @@ pub struct Shared {
     pub partner: Option<Partner>,
     pub sent: Vec<SentItem>,
     pub inbox: Vec<Message>,
+    pub received: Vec<Message>,
+    pub quiet_until: Option<Instant>,
     pub update: Option<UpdateView>,
     pub is_pet_visible: bool,
     pub hit_rects: Vec<HitRect>,
+}
+
+impl Shared {
+    pub fn is_quiet(&self) -> bool {
+        self.quiet_until.is_some_and(|until| Instant::now() < until)
+    }
 }
 
 pub struct AppState {
@@ -72,7 +82,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(settings: Settings) -> Self {
+    pub fn new(settings: Settings, received: Vec<Message>) -> Self {
         Self {
             shared: Mutex::new(Shared {
                 settings,
@@ -80,6 +90,8 @@ impl AppState {
                 partner: None,
                 sent: Vec::new(),
                 inbox: Vec::new(),
+                received,
+                quiet_until: None,
                 update: None,
                 is_pet_visible: false,
                 hit_rects: Vec::new(),
@@ -98,6 +110,9 @@ pub struct AppView {
     status: String,
     partner: Option<Partner>,
     sent: Vec<SentItem>,
+    received: Vec<Message>,
+    is_quiet: bool,
+    launch_at_login: bool,
     update: Option<UpdateView>,
     version: String,
     configured: bool,
@@ -112,6 +127,9 @@ pub fn view(app: &AppHandle) -> AppView {
         status: shared.status.clone(),
         partner: shared.partner.clone(),
         sent: shared.sent.clone(),
+        received: shared.received.clone(),
+        is_quiet: shared.is_quiet(),
+        launch_at_login: app.autolaunch().is_enabled().unwrap_or(false),
         update: shared.update.clone(),
         version: app.package_info().version.to_string(),
         configured: shared.settings.is_configured(),

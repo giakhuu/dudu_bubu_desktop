@@ -16,6 +16,7 @@ fn main() {
     }
     builder
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .invoke_handler(tauri::generate_handler![
             state::get_state,
             settings::save_settings,
@@ -33,7 +34,8 @@ fn main() {
             let handle = app.handle().clone();
             let settings = settings::load(&handle);
             let is_configured = settings.is_configured();
-            app.manage(state::AppState::new(settings));
+            let received = settings::load_received(&handle);
+            app.manage(state::AppState::new(settings, received));
             tray::create(&handle)?;
             pet::start_hit_testing(handle.clone());
             connection::connect(handle.clone());

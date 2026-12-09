@@ -216,6 +216,15 @@
     if (await invoke('send_message', { text: replyText.value, action: null })) leave();
   });
 
+  listen('pet:quiet', () => {
+    if (phase === 'hidden' || phase === 'leaving') return;
+    replyText.blur();
+    walkTo(offscreenPoint(), 'leaving', () => {
+      setPhase('hidden');
+      invoke('pet_hidden');
+    });
+  });
+
   replyText.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') leave();
   });

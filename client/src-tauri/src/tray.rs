@@ -14,20 +14,19 @@ const POKE_TEXT: &str = "Nhớ quá 💕";
 
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::new(app)?;
-    let update_version = app
-        .state::<AppState>()
-        .shared
-        .lock()
-        .unwrap()
-        .update
-        .as_ref()
-        .filter(|update| update.state == "available")
-        .map(|update| update.version.clone());
+    let (update_version, is_quiet) = {
+        let state = app.state::<AppState>();
+        let shared = state.shared.lock().unwrap();
+        let version = shared.update.as_ref().filter(|update| update.state == "available").map(|update| update.version.clone());
+        (version, shared.is_quiet())
+    };
     if let Some(version) = update_version {
         menu.append(&MenuItem::with_id(app, "update", format!("Cập nhật lên v{version}"), true, None::<&str>)?)?;
         menu.append(&PredefinedMenuItem::separator(app)?)?;
     }
     menu.append(&MenuItem::with_id(app, "poke", "Gửi tim cho người ấy 💕", true, None::<&str>)?)?;
+    let (quiet_id, quiet_label) = if is_quiet { ("resume", "Hiện lại pet") } else { ("quiet", "Tạm ẩn pet 1 tiếng") };
+    menu.append(&MenuItem::with_id(app, quiet_id, quiet_label, true, None::<&str>)?)?;
     menu.append(&MenuItem::with_id(app, "open", "Mở BubuDudu", true, None::<&str>)?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     let quit_label = format!("Thoát (v{})", app.package_info().version);
@@ -43,6 +42,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "poke" => poke(app),
+            "quiet" => pet::set_quiet(app, true),
+            "resume" => pet::set_quiet(app, false),
             "open" => show_main_window(app),
             "update" => updater::install(app.clone()),
             "quit" => app.exit(0),

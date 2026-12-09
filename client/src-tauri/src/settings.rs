@@ -3,12 +3,14 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
+use tauri_plugin_autostart::ManagerExt;
 
 use crate::connection;
-use crate::state::{self, AppState, AppView};
+use crate::state::{self, AppState, AppView, Message};
 
 const PROFILE_ENV: &str = "BUBU_PROFILE";
 const SETTINGS_FILE: &str = "settings.json";
+const RECEIVED_FILE: &str = "received.json";
 const DEFAULT_SERVER_URL: &str = "ws://localhost:8787";
 const CHARACTERS: [&str; 2] = ["bubu", "dudu"];
 
@@ -50,14 +52,35 @@ pub struct SettingsInput {
     name: String,
     character: String,
     is_muted: bool,
+    launch_at_login: bool,
 }
 
-fn settings_path(app: &AppHandle) -> PathBuf {
+fn profile_dir(app: &AppHandle) -> PathBuf {
     let base = app.path().app_config_dir().expect("config dir");
     match std::env::var(PROFILE_ENV) {
-        Ok(profile) if !profile.is_empty() => base.join("profiles").join(profile).join(SETTINGS_FILE),
-        _ => base.join(SETTINGS_FILE),
+        Ok(profile) if !profile.is_empty() => base.join("profiles").join(profile),
+        _ => base,
     }
+}
+
+fn write_json(path: PathBuf, value: &impl Serialize) {
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(value) {
+        let _ = fs::write(path, text);
+    }
+}
+
+pub fn load_received(app: &AppHandle) -> Vec<Message> {
+    fs::read_to_string(profile_dir(app).join(RECEIVED_FILE))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_received(app: &AppHandle, received: &[Message]) {
+    write_json(profile_dir(app).join(RECEIVED_FILE), &received);
 }
 
 pub fn user_pets_dir(app: &AppHandle) -> PathBuf {
@@ -65,7 +88,7 @@ pub fn user_pets_dir(app: &AppHandle) -> PathBuf {
 }
 
 pub fn load(app: &AppHandle) -> Settings {
-    let settings = fs::read_to_string(settings_path(app))
+    let settings = fs::read_to_string(profile_dir(app).join(SETTINGS_FILE))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default();
@@ -74,13 +97,7 @@ pub fn load(app: &AppHandle) -> Settings {
 }
 
 fn save(app: &AppHandle, settings: &Settings) {
-    let path = settings_path(app);
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(text) = serde_json::to_string_pretty(settings) {
-        let _ = fs::write(path, text);
-    }
+    write_json(profile_dir(app).join(SETTINGS_FILE), settings);
 }
 
 #[tauri::command]
@@ -100,6 +117,8 @@ pub fn save_settings(app: AppHandle, input: SettingsInput) -> AppView {
         shared.settings.clone()
     };
     save(&app, &settings);
+    let autostart = app.autolaunch();
+    let _ = if input.launch_at_login { autostart.enable() } else { autostart.disable() };
     connection::connect(app.clone());
     state::view(&app)
 }

@@ -21,6 +21,12 @@
   #sent li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px solid #f3e6d8; }
   #sent .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #sent .state { color: #9c7a62; flex: none; }
+  #received { list-style: none; padding: 0; margin: 0; font-size: 13px; max-height: 180px; overflow-y: auto; }
+  #received li { padding: 5px 0; border-top: 1px solid #f3e6d8; }
+  #received li:first-child { border-top: 0; }
+  #received .meta { font-size: 11px; color: #9c7a62; }
+  #received .text { white-space: pre-wrap; word-break: break-word; }
+  #received .empty { color: #9c7a62; }
   #update { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #fff3d6;
     border: 1px solid #f0c674; border-radius: 12px; padding: 8px 12px; margin-bottom: 12px; font-size: 13px; }
   #update.hidden { display: none; }
@@ -49,6 +55,13 @@
 </section>
 
 <section>
+  <details id="receivedBox" open>
+    <summary>Tin đã nhận</summary>
+    <ul id="received"></ul>
+  </details>
+</section>
+
+<section>
   <details id="settingsBox">
     <summary>Cài đặt</summary>
     <label>Server</label><input id="serverUrl" placeholder="ws://192.168.1.10:8787">
@@ -57,6 +70,7 @@
     <label>Nhân vật của bạn (người kia sẽ thấy con này)</label>
     <select id="character"><option value="bubu">Bubu (gấu trúc trắng)</option><option value="dudu">Dudu (gấu nâu)</option></select>
     <label class="check"><input type="checkbox" id="isMuted"> Tắt âm thanh</label>
+    <label class="check"><input type="checkbox" id="launchAtLogin"> Tự mở khi bật máy</label>
     <button id="save">Lưu và kết nối</button>
     <div class="hint" id="petsFolder"></div>
   </details>
@@ -119,6 +133,7 @@
     if (state.status === 'online') {
       label += state.partner ? ` · ${state.partner.name} ${state.partner.online ? 'đang online' : 'offline'}` : ' · đang chờ người kia vào phòng';
     }
+    if (state.isQuiet) label += ' · đang tạm ẩn pet';
     statusElement.textContent = label;
     statusElement.className = state.status;
     element('send').disabled = state.status !== 'online';
@@ -135,14 +150,35 @@
       row.querySelector('.state').textContent = sentLabels[item.state] || item.state;
       return row;
     }));
+    renderReceived(state.received);
     if (state.settings.character !== actionsCharacter) loadActions(state.settings.character);
     element('petsFolder').textContent = `Thêm GIF/WebP vào: ${state.petsFolder}/<bubu|dudu|couple>/<idle|walk>/`;
     if (!filled) {
       for (const field of fields) element(field).value = state.settings[field];
       element('isMuted').checked = state.settings.isMuted;
+      element('launchAtLogin').checked = state.configured ? state.launchAtLogin : true;
       element('settingsBox').open = !state.configured;
       filled = true;
     }
+  }
+
+  function renderReceived(received) {
+    if (!received.length) {
+      const empty = document.createElement('li');
+      empty.className = 'empty';
+      empty.textContent = 'Chưa có tin nào';
+      element('received').replaceChildren(empty);
+      return;
+    }
+    element('received').replaceChildren(...received.map((message) => {
+      const row = document.createElement('li');
+      const date = new Date(message.sentAt);
+      const time = date.toLocaleString([], { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+      row.innerHTML = '<div class="meta"></div><div class="text"></div>';
+      row.querySelector('.meta').textContent = `${message.from} · ${time}`;
+      row.querySelector('.text').textContent = message.text;
+      return row;
+    }));
   }
 
   async function send() {
@@ -164,6 +200,7 @@
   element('save').addEventListener('click', async () => {
     const next = Object.fromEntries(fields.map((field) => [field, element(field).value]));
     next.isMuted = element('isMuted').checked;
+    next.launchAtLogin = element('launchAtLogin').checked;
     render(await window.bubu.saveSettings(next));
     element('settingsBox').open = false;
   });

@@ -1,14 +1,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use crate::connection;
-use crate::settings;
-use crate::state::{AppState, HitRect, Message};
+use crate::state::{self, AppState, HitRect, Message};
+use crate::{settings, tray};
 
 const PET_WINDOW: &str = "pet";
 const COUPLE_FOLDER: &str = "couple";
@@ -16,6 +16,8 @@ const SPRITE_EXTENSIONS: [&str; 5] = ["gif", "webp", "png", "apng", "svg"];
 const SOUND_EXTENSIONS: [&str; 4] = ["mp3", "m4a", "wav", "ogg"];
 const DEFAULT_ACTIONS: [(&str, &str); 2] = [("bubu", "bubu/idle/bubu-2-26.webp"), ("dudu", "dudu/idle/dudu-1-31.webp")];
 const HIT_TEST_INTERVAL: Duration = Duration::from_millis(30);
+const QUIET_DURATION: Duration = Duration::from_secs(60 * 60);
+const MAX_RECEIVED_HISTORY: usize = 20;
 
 #[derive(Clone, Serialize)]
 struct Sprites {
@@ -142,25 +144,43 @@ fn cover_work_area(window: &WebviewWindow) {
 }
 
 pub fn receive(app: &AppHandle, message: Message) {
-    let Some(window) = pet_window(app) else { return };
-    let sprites = Sprites {
-        idle: pick_sprite(app, &message.character, "idle"),
-        walk: pick_sprite(app, &message.character, "walk"),
-        action: resolve_action(app, &message),
-    };
-    let (should_show, messages, is_muted) = {
+    let received = {
         let state = app.state::<AppState>();
         let mut shared = state.shared.lock().unwrap();
         if shared.inbox.iter().any(|item| item.id == message.id) {
             return;
         }
-        shared.inbox.push(message);
-        let should_show = !shared.is_pet_visible;
+        shared.inbox.push(message.clone());
+        shared.received.retain(|item| item.id != message.id);
+        shared.received.insert(0, message);
+        shared.received.truncate(MAX_RECEIVED_HISTORY);
+        shared.received.clone()
+    };
+    settings::save_received(app, &received);
+    state::push(app);
+    present(app);
+}
+
+fn present(app: &AppHandle) {
+    let Some(window) = pet_window(app) else { return };
+    let (latest, messages, is_muted, was_visible) = {
+        let state = app.state::<AppState>();
+        let mut shared = state.shared.lock().unwrap();
+        let Some(latest) = shared.inbox.last().cloned() else { return };
+        if shared.is_quiet() {
+            return;
+        }
+        let was_visible = shared.is_pet_visible;
         shared.is_pet_visible = true;
-        (should_show, shared.inbox.clone(), shared.settings.is_muted)
+        (latest, shared.inbox.clone(), shared.settings.is_muted, was_visible)
+    };
+    let sprites = Sprites {
+        idle: pick_sprite(app, &latest.character, "idle"),
+        walk: pick_sprite(app, &latest.character, "walk"),
+        action: resolve_action(app, &latest),
     };
     let payload = PetPayload { messages, sprites, sound: pick_sound(app), is_muted };
-    if !should_show {
+    if was_visible {
         let _ = window.emit_to(PET_WINDOW, "pet:inbox", payload);
         return;
     }
@@ -168,6 +188,31 @@ pub fn receive(app: &AppHandle, message: Message) {
     let _ = window.set_ignore_cursor_events(true);
     let _ = window.show();
     let _ = window.emit_to(PET_WINDOW, "pet:show", payload);
+}
+
+pub fn set_quiet(app: &AppHandle, is_quiet: bool) {
+    let until = is_quiet.then(|| Instant::now() + QUIET_DURATION);
+    state::update_shared(app, |shared| shared.quiet_until = until);
+    tray::refresh_menu(app);
+    if !is_quiet {
+        present(app);
+        return;
+    }
+    if let Some(window) = pet_window(app) {
+        let _ = window.emit_to(PET_WINDOW, "pet:quiet", ());
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(QUIET_DURATION).await;
+        let has_ended = {
+            let state = app.state::<AppState>();
+            let shared = state.shared.lock().unwrap();
+            shared.quiet_until == until
+        };
+        if has_ended {
+            set_quiet(&app, false);
+        }
+    });
 }
 
 #[tauri::command]
@@ -241,7 +286,7 @@ pub fn focus_pet(app: AppHandle) {
 pub fn pet_hidden(app: AppHandle) {
     let state = app.state::<AppState>();
     let mut shared = state.shared.lock().unwrap();
-    if !shared.inbox.is_empty() {
+    if !shared.inbox.is_empty() && !shared.is_quiet() {
         return;
     }
     shared.is_pet_visible = false;
