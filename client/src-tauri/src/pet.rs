@@ -226,6 +226,17 @@ pub fn dismiss(app: AppHandle) {
     connection::send_seen(&app, ids);
 }
 
+pub fn random_action(app: &AppHandle, character: &str) -> Option<String> {
+    pick_random(&list_sprites(app, character, "idle")).map(|(id, _)| id)
+}
+
+#[tauri::command]
+pub fn focus_pet(app: AppHandle) {
+    if let Some(window) = pet_window(&app) {
+        let _ = window.set_focus();
+    }
+}
+
 #[tauri::command]
 pub fn pet_hidden(app: AppHandle) {
     let state = app.state::<AppState>();

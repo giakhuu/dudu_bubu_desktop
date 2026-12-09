@@ -24,6 +24,7 @@ fn main() {
             pet::dismiss,
             pet::pet_hidden,
             pet::list_actions,
+            pet::focus_pet,
             updater::install_update
         ])
         .setup(|app| {

@@ -12,7 +12,7 @@
   @keyframes bob { from { transform: translateY(0) rotate(-4deg); } to { transform: translateY(-8px) rotate(4deg); } }
   #badge { position: absolute; top: 4px; right: 6px; min-width: 22px; height: 22px; border-radius: 11px; background: #e5484d;
     color: #fff; font-size: 13px; font-weight: 700; display: grid; place-items: center; padding: 0 5px; box-sizing: border-box; }
-  #bubble { position: absolute; width: max-content; max-width: 260px; max-height: 150px; display: flex; flex-direction: column;
+  #bubble { position: absolute; width: 260px; max-height: 210px; display: flex; flex-direction: column;
     gap: 6px; background: #fffaf3; border: 2px solid #8a5a3b; border-radius: 14px; padding: 10px;
     box-shadow: 0 4px 12px rgba(0,0,0,.2); bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); }
   #list { overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
@@ -20,12 +20,17 @@
   .meta { font-size: 11px; color: #9c7a62; }
   #hide { align-self: flex-end; border: 0; border-radius: 10px; padding: 5px 14px; background: #8a5a3b; color: #fff;
     font-size: 13px; cursor: pointer; }
+  #reply { display: flex; gap: 6px; }
+  #replyText { flex: 1; min-width: 0; border: 1px solid #d9c2ad; border-radius: 10px; padding: 5px 8px; font: inherit;
+    font-size: 13px; background: #fff; color: #3b2a20; user-select: text; -webkit-user-select: text; outline: none; }
+  #replyText:focus { border-color: #8a5a3b; }
+  #reply button { border: 0; border-radius: 10px; padding: 5px 12px; background: #e5484d; color: #fff; font-size: 13px; cursor: pointer; }
   .hidden { display: none !important; }
 </style>
 </head>
 <body>
 <div id="actor">
-  <div id="bubble" class="hidden"><div id="list"></div><button id="hide">Ẩn</button></div>
+  <div id="bubble" class="hidden"><div id="list"></div><form id="reply"><input id="replyText" maxlength="1000" placeholder="Trả lời..." autocomplete="off"><button>Gửi</button></form><button id="hide">Ẩn</button></div>
   <div id="pet"><img id="sprite" alt=""><span id="badge" class="hidden"></span></div>
 </div>
 <script>
@@ -40,6 +45,8 @@
   const badge = document.getElementById('badge');
   const bubble = document.getElementById('bubble');
   const list = document.getElementById('list');
+  const reply = document.getElementById('reply');
+  const replyText = document.getElementById('replyText');
   let sprites = { idle: null, walk: null, action: null };
   let sound = null;
   let isMuted = false;
@@ -146,10 +153,13 @@
     walkTo(centerPoint(), 'arriving', () => {
       setPhase('reading');
       act();
+      invoke('focus_pet').then(() => replyText.focus());
     });
   }
 
   function leave() {
+    replyText.value = '';
+    replyText.blur();
     invoke('dismiss');
     messages = [];
     walkTo(offscreenPoint(), 'leaving', () => {
@@ -200,6 +210,15 @@
   });
 
   document.getElementById('hide').addEventListener('click', leave);
+
+  reply.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (await invoke('send_message', { text: replyText.value, action: null })) leave();
+  });
+
+  replyText.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') leave();
+  });
 </script>
 </body>
 </html>
