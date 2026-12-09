@@ -4,6 +4,7 @@ const PORT = Number(process.env.PORT) || 8787;
 const MAX_TEXT_LENGTH = 1000;
 const MAX_ROOM_LENGTH = 64;
 const MAX_NAME_LENGTH = 32;
+const ACTION_PATTERN = /^[a-z0-9_-]+\/(idle|walk)\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/;
 const HEARTBEAT_MILLIS = 30000;
 const CHARACTERS = ['bubu', 'dudu'];
 
@@ -60,7 +61,8 @@ function handleSend(socket, data) {
   if (!id || !text) return;
   if (!partner) return send(socket, { type: 'error', code: 'no_partner', id });
 
-  const message = { id, text, from: sender.name, character: sender.character, sentAt: Date.now() };
+  const action = ACTION_PATTERN.test(String(data.action)) ? String(data.action) : null;
+  const message = { id, text, action, from: sender.name, character: sender.character, sentAt: Date.now() };
   if (partner.socket) send(partner.socket, { type: 'message', message });
   else partner.pending.push(message);
   send(socket, { type: 'delivered', id, queued: !partner.socket });
