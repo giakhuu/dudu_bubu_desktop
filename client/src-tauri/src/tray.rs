@@ -71,6 +71,7 @@ pub fn refresh_menu(app: &AppHandle) {
 }
 
 pub fn show_main_window(app: &AppHandle) {
+    updater::check_now(app);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.show();
         let _ = window.set_focus();

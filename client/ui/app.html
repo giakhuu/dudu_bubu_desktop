@@ -31,6 +31,8 @@
     border: 1px solid #f0c674; border-radius: 12px; padding: 8px 12px; margin-bottom: 12px; font-size: 13px; }
   #update.hidden { display: none; }
   #update button { margin-top: 0; padding: 6px 12px; }
+  #update .actions { display: flex; gap: 6px; flex: none; }
+  #update button.secondary { background: transparent; color: #8a5a3b; border: 1px solid #d9c2ad; }
   #version { font-size: 12px; font-weight: 400; color: #9c7a62; }
   #actions { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; max-height: 150px; overflow-y: auto;
     padding: 4px; border: 1px solid #ecd9c6; border-radius: 8px; }
@@ -44,7 +46,7 @@
 <body>
 <h1>BubuDudu <span id="version"></span></h1>
 <div id="status"></div>
-<div id="update" class="hidden"><span id="updateText"></span><button id="updateButton">Cập nhật</button></div>
+<div id="update" class="hidden"><span id="updateText"></span><span class="actions"><button id="laterButton" class="secondary">Để sau</button><button id="updateButton">Cập nhật</button></span></div>
 
 <section id="compose">
   <textarea id="text" placeholder="Nhắn gì đó cho người ấy..." maxlength="1000"></textarea>
@@ -85,6 +87,7 @@
     sendMessage: (text, action) => invoke('send_message', { text, action }),
     listActions: (character) => invoke('list_actions', { character }),
     installUpdate: () => invoke('install_update'),
+    dismissUpdate: () => invoke('dismiss_update'),
     onState: (callback) => listen('app:state', ({ payload }) => callback(payload))
   };
   const statusLabels = {
@@ -97,9 +100,10 @@
   const updateLabels = {
     available: (version) => `Có bản mới v${version}`,
     downloading: (version) => `Đang tải v${version}...`,
-    error: () => 'Cập nhật lỗi, thử lại sau',
+    error: () => 'Cập nhật bị lỗi',
     dev_build: () => 'Bản dev không tự cập nhật được'
   };
+  const updateButtonLabels = { available: 'Cập nhật', error: 'Thử lại' };
   const fields = ['serverUrl', 'room', 'name', 'character'];
   const element = (id) => document.getElementById(id);
   let filled = false;
@@ -138,10 +142,14 @@
     statusElement.className = state.status;
     element('send').disabled = state.status !== 'online';
     element('version').textContent = `v${state.version}`;
-    element('update').classList.toggle('hidden', !state.update);
-    if (state.update) {
-      element('updateText').textContent = updateLabels[state.update.state](state.update.version);
-      element('updateButton').disabled = state.update.state !== 'available';
+    const update = state.update && !state.update.isDismissed ? state.update : null;
+    element('update').classList.toggle('hidden', !update);
+    if (update) {
+      const buttonLabel = updateButtonLabels[update.state];
+      element('updateText').textContent = updateLabels[update.state](update.version);
+      element('updateButton').textContent = buttonLabel || 'Cập nhật';
+      element('updateButton').classList.toggle('hidden', !buttonLabel);
+      element('laterButton').classList.toggle('hidden', update.state === 'downloading');
     }
     element('sent').replaceChildren(...state.sent.map((item) => {
       const row = document.createElement('li');
@@ -191,6 +199,7 @@
 
   element('send').addEventListener('click', send);
   element('updateButton').addEventListener('click', () => window.bubu.installUpdate());
+  element('laterButton').addEventListener('click', () => window.bubu.dismissUpdate());
   element('text').addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();

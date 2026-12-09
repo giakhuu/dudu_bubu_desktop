@@ -26,7 +26,8 @@ fn main() {
             pet::pet_hidden,
             pet::list_actions,
             pet::focus_pet,
-            updater::install_update
+            updater::install_update,
+            updater::dismiss_update
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]

@@ -6,7 +6,7 @@ use tauri_plugin_updater::UpdaterExt;
 use crate::state::{self, AppState, UpdateView};
 use crate::tray;
 
-const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 fn set_update_state(app: &AppHandle, update_state: &str) {
     state::update_shared(app, |shared| {
@@ -26,9 +26,14 @@ async fn check(app: &AppHandle) {
     let version = update.version.clone();
     *app.state::<AppState>().pending_update.lock().unwrap() = Some(update);
     state::update_shared(app, |shared| {
-        shared.update = Some(UpdateView { version, state: "available".into() });
+        shared.update = Some(UpdateView { version, state: "available".into(), is_dismissed: false });
     });
     tray::refresh_menu(app);
+}
+
+pub fn check_now(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { check(&app).await });
 }
 
 pub fn start(app: AppHandle) {
@@ -45,6 +50,11 @@ pub fn install(app: AppHandle) {
     if cfg!(debug_assertions) {
         return set_update_state(&app, "dev_build");
     }
+    state::update_shared(&app, |shared| {
+        if let Some(view) = shared.update.as_mut() {
+            view.is_dismissed = false;
+        }
+    });
     set_update_state(&app, "downloading");
     tauri::async_runtime::spawn(async move {
         match update.download_and_install(|_, _| {}, || {}).await {
@@ -57,4 +67,13 @@ pub fn install(app: AppHandle) {
 #[tauri::command]
 pub fn install_update(app: AppHandle) {
     install(app);
+}
+
+#[tauri::command]
+pub fn dismiss_update(app: AppHandle) {
+    state::update_shared(&app, |shared| {
+        if let Some(view) = shared.update.as_mut() {
+            view.is_dismissed = true;
+        }
+    });
 }

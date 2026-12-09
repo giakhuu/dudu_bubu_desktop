@@ -36,9 +36,11 @@ pub struct SentItem {
 }
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateView {
     pub version: String,
     pub state: String,
+    pub is_dismissed: bool,
 }
 
 #[derive(Clone, Copy, Deserialize)]
