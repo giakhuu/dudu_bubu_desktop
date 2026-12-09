@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
+<title>BubuDudu</title>
+<style>
+  body { margin: 0; padding: 16px; font-family: -apple-system, "Segoe UI", sans-serif; background: #fffaf3; color: #3b2a20; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  #status { font-size: 13px; color: #9c7a62; margin-bottom: 14px; }
+  #status.online { color: #2f855a; }
+  section { background: #fff; border: 1px solid #ecd9c6; border-radius: 12px; padding: 12px; margin-bottom: 12px; }
+  label { display: block; font-size: 12px; color: #9c7a62; margin: 8px 0 4px; }
+  input, select, textarea { width: 100%; box-sizing: border-box; border: 1px solid #d9c2ad; border-radius: 8px;
+    padding: 7px 9px; font: inherit; font-size: 14px; background: #fff; color: inherit; }
+  textarea { height: 80px; resize: none; }
+  button { margin-top: 10px; border: 0; border-radius: 10px; padding: 8px 16px; background: #8a5a3b; color: #fff;
+    font-size: 14px; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  details summary { cursor: pointer; font-size: 14px; }
+  #sent { list-style: none; padding: 0; margin: 8px 0 0; font-size: 13px; }
+  #sent li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px solid #f3e6d8; }
+  #sent .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #sent .state { color: #9c7a62; flex: none; }
+  #update { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #fff3d6;
+    border: 1px solid #f0c674; border-radius: 12px; padding: 8px 12px; margin-bottom: 12px; font-size: 13px; }
+  #update.hidden { display: none; }
+  #update button { margin-top: 0; padding: 6px 12px; }
+  #version { font-size: 12px; font-weight: 400; color: #9c7a62; }
+  .hint { font-size: 11px; color: #9c7a62; margin-top: 8px; word-break: break-all; }
+</style>
+</head>
+<body>
+<h1>BubuDudu <span id="version"></span></h1>
+<div id="status"></div>
+<div id="update" class="hidden"><span id="updateText"></span><button id="updateButton">Cập nhật</button></div>
+
+<section id="compose">
+  <textarea id="text" placeholder="Nhắn gì đó cho người ấy..." maxlength="1000"></textarea>
+  <button id="send">Gửi</button>
+  <ul id="sent"></ul>
+</section>
+
+<section>
+  <details id="settingsBox">
+    <summary>Cài đặt</summary>
+    <label>Server</label><input id="serverUrl" placeholder="ws://192.168.1.10:8787">
+    <label>Mã phòng (2 người nhập giống nhau)</label><input id="room">
+    <label>Tên của bạn</label><input id="name" maxlength="32">
+    <label>Nhân vật của bạn (người kia sẽ thấy con này)</label>
+    <select id="character"><option value="bubu">Bubu (gấu trúc trắng)</option><option value="dudu">Dudu (gấu nâu)</option></select>
+    <button id="save">Lưu và kết nối</button>
+    <div class="hint" id="petsFolder"></div>
+  </details>
+</section>
+
+<script>
+  const statusLabels = {
+    online: 'Đã kết nối', connecting: 'Đang kết nối...', offline: 'Mất kết nối, đang thử lại...',
+    unconfigured: 'Chưa cài đặt', room_full: 'Phòng đã đủ 2 người', bad_url: 'Địa chỉ server không hợp lệ'
+  };
+  const sentLabels = {
+    sending: 'đang gửi', delivered: 'đã tới', queued: 'chờ người ấy online', seen: 'đã xem', no_partner: 'chưa có ai trong phòng'
+  };
+  const updateLabels = {
+    available: (version) => `Có bản mới v${version}`,
+    downloading: (version) => `Đang tải v${version}...`,
+    error: () => 'Cập nhật lỗi, thử lại sau',
+    dev_build: () => 'Bản dev không tự cập nhật được'
+  };
+  const fields = ['serverUrl', 'room', 'name', 'character'];
+  const element = (id) => document.getElementById(id);
+  let filled = false;
+
+  function render(state) {
+    const statusElement = element('status');
+    let label = statusLabels[state.status] || state.status;
+    if (state.status === 'online') {
+      label += state.partner ? ` · ${state.partner.name} ${state.partner.online ? 'đang online' : 'offline'}` : ' · đang chờ người kia vào phòng';
+    }
+    statusElement.textContent = label;
+    statusElement.className = state.status;
+    element('send').disabled = state.status !== 'online';
+    element('version').textContent = `v${state.version}`;
+    element('update').classList.toggle('hidden', !state.update);
+    if (state.update) {
+      element('updateText').textContent = updateLabels[state.update.state](state.update.version);
+      element('updateButton').disabled = state.update.state !== 'available';
+    }
+    element('sent').replaceChildren(...state.sent.map((item) => {
+      const row = document.createElement('li');
+      row.innerHTML = '<span class="text"></span><span class="state"></span>';
+      row.querySelector('.text').textContent = item.text;
+      row.querySelector('.state').textContent = sentLabels[item.state] || item.state;
+      return row;
+    }));
+    element('petsFolder').textContent = `Thêm GIF/WebP vào: ${state.petsFolder}/<bubu|dudu|couple>/<idle|walk>/`;
+    if (!filled) {
+      for (const field of fields) element(field).value = state.settings[field];
+      element('settingsBox').open = !state.configured;
+      filled = true;
+    }
+  }
+
+  async function send() {
+    const text = element('text').value;
+    if (await window.bubu.sendMessage(text)) element('text').value = '';
+  }
+
+  element('send').addEventListener('click', send);
+  element('updateButton').addEventListener('click', () => window.bubu.installUpdate());
+  element('text').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      send();
+    }
+  });
+  element('save').addEventListener('click', async () => {
+    const next = Object.fromEntries(fields.map((field) => [field, element(field).value]));
+    render(await window.bubu.saveSettings(next));
+    element('settingsBox').open = false;
+  });
+
+  window.bubu.onState(render);
+  window.bubu.getState().then(render);
+</script>
+</body>
+</html>

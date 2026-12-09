@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none;
+    font-family: -apple-system, "Segoe UI", sans-serif; }
+  #root { position: absolute; right: 0; bottom: 0; width: max-content; display: flex; flex-direction: column;
+    align-items: flex-end; gap: 6px; padding: 5px; }
+  #root.top { flex-direction: column-reverse; top: 0; bottom: auto; }
+  #root.left { align-items: flex-start; left: 0; right: auto; }
+  #bubble { max-width: 260px; max-height: 150px; display: flex; flex-direction: column; gap: 6px;
+    background: #fffaf3; border: 2px solid #8a5a3b; border-radius: 14px; padding: 10px;
+    box-shadow: 0 4px 12px rgba(0,0,0,.2); }
+  #bubble.hidden { display: none; }
+  #list { overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+  .message { font-size: 14px; color: #3b2a20; white-space: pre-wrap; word-break: break-word; }
+  .meta { font-size: 11px; color: #9c7a62; }
+  #hide { align-self: flex-end; border: 0; border-radius: 10px; padding: 5px 14px; background: #8a5a3b;
+    color: #fff; font-size: 13px; cursor: pointer; }
+  #pet { position: relative; width: 120px; height: 120px; cursor: pointer; flex: none; }
+  #sprite { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+  #pet.facing-left #sprite { transform: scaleX(-1); }
+  #pet.bob #sprite { animation: bob .35s ease-in-out infinite alternate; }
+  #pet.facing-left.bob #sprite { animation-name: bob-left; }
+  @keyframes bob { from { transform: translateY(0) rotate(-4deg); } to { transform: translateY(-8px) rotate(4deg); } }
+  @keyframes bob-left { from { transform: scaleX(-1) translateY(0) rotate(-4deg); } to { transform: scaleX(-1) translateY(-8px) rotate(4deg); } }
+  #badge { position: absolute; top: 0; right: 4px; min-width: 22px; height: 22px; border-radius: 11px;
+    background: #e5484d; color: #fff; font-size: 13px; font-weight: 700; display: grid; place-items: center;
+    padding: 0 5px; box-sizing: border-box; }
+  #badge.hidden { display: none; }
+</style>
+</head>
+<body>
+<div id="root">
+  <div id="bubble" class="hidden"><div id="list"></div><button id="hide">Ẩn</button></div>
+  <div id="pet"><img id="sprite" alt=""><span id="badge" class="hidden"></span></div>
+</div>
+<script>
+  const root = document.getElementById('root');
+  const pet = document.getElementById('pet');
+  const sprite = document.getElementById('sprite');
+  const badge = document.getElementById('badge');
+  const bubble = document.getElementById('bubble');
+  const list = document.getElementById('list');
+  let sprites = { idle: null, walk: null };
+  let walking = false;
+  let messages = [];
+
+  function renderSprite() {
+    const source = (walking && sprites.walk) || sprites.idle;
+    if (source && sprite.getAttribute('src') !== source) sprite.src = source;
+    pet.classList.toggle('bob', walking && !sprites.walk);
+  }
+
+  function renderMessages() {
+    list.replaceChildren(...messages.map((message) => {
+      const item = document.createElement('div');
+      const time = new Date(message.sentAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      item.innerHTML = '<div class="meta"></div><div class="message"></div>';
+      item.querySelector('.meta').textContent = `${message.from} · ${time}`;
+      item.querySelector('.message').textContent = message.text;
+      return item;
+    }));
+    badge.textContent = messages.length;
+    badge.classList.toggle('hidden', !messages.length || !bubble.classList.contains('hidden'));
+    if (!messages.length) bubble.classList.add('hidden');
+    const rect = root.getBoundingClientRect();
+    window.bubu.setSize({ width: rect.width, height: rect.height });
+  }
+
+  window.bubu.onInbox((payload) => {
+    messages = payload.messages;
+    sprites = payload.sprites;
+    if (payload.corner) {
+      root.classList.toggle('top', !payload.corner.bottom);
+      root.classList.toggle('left', !payload.corner.right);
+    }
+    renderSprite();
+    renderMessages();
+  });
+
+  window.bubu.onPose((pose) => {
+    walking = pose.walking;
+    if (pose.facing) pet.classList.toggle('facing-left', pose.facing === 'left');
+    renderSprite();
+  });
+
+  pet.addEventListener('click', () => {
+    if (walking || !messages.length) return;
+    bubble.classList.toggle('hidden');
+    renderMessages();
+  });
+
+  document.getElementById('hide').addEventListener('click', () => {
+    bubble.classList.add('hidden');
+    window.bubu.dismiss();
+  });
+</script>
+</body>
+</html>
