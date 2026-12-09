@@ -23,6 +23,7 @@ fn main() {
             pet::set_hit_rects,
             pet::dismiss,
             pet::pet_hidden,
+            pet::list_actions,
             updater::install_update
         ])
         .setup(|app| {

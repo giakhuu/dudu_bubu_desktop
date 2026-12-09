@@ -9,7 +9,7 @@ use crate::updater;
 const TRAY_ID: &str = "main";
 const MAIN_WINDOW: &str = "main";
 const MAIN_WINDOW_WIDTH: f64 = 380.0;
-const MAIN_WINDOW_HEIGHT: f64 = 600.0;
+const MAIN_WINDOW_HEIGHT: f64 = 760.0;
 
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::new(app)?;

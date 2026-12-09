@@ -12,6 +12,8 @@ use crate::settings::{self, Settings};
 pub struct Message {
     pub id: String,
     pub text: String,
+    #[serde(default)]
+    pub action: Option<String>,
     pub from: String,
     pub character: String,
     pub sent_at: i64,

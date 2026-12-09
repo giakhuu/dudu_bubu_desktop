@@ -158,13 +158,13 @@ pub fn send_seen(app: &AppHandle, ids: Vec<String>) {
 }
 
 #[tauri::command]
-pub fn send_message(app: AppHandle, text: String) -> bool {
+pub fn send_message(app: AppHandle, text: String, action: Option<String>) -> bool {
     let text = text.trim().to_string();
     if text.is_empty() {
         return false;
     }
     let id = uuid::Uuid::new_v4().to_string();
-    if !send_to_server(&app, json!({ "type": "send", "id": id, "text": text })) {
+    if !send_to_server(&app, json!({ "type": "send", "id": id, "text": text, "action": action })) {
         return false;
     }
     state::update_shared(&app, |shared| {

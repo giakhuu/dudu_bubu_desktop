@@ -26,6 +26,12 @@
   #update.hidden { display: none; }
   #update button { margin-top: 0; padding: 6px 12px; }
   #version { font-size: 12px; font-weight: 400; color: #9c7a62; }
+  #actions { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; max-height: 150px; overflow-y: auto;
+    padding: 4px; border: 1px solid #ecd9c6; border-radius: 8px; }
+  #actions img { width: 100%; aspect-ratio: 1; object-fit: contain; border-radius: 8px; border: 2px solid transparent; cursor: pointer; }
+  #actions img.selected { border-color: #8a5a3b; background: #fff3d6; }
+  .check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: inherit; margin-top: 10px; }
+  .check input { width: auto; }
   .hint { font-size: 11px; color: #9c7a62; margin-top: 8px; word-break: break-all; }
 </style>
 </head>
@@ -36,6 +42,8 @@
 
 <section id="compose">
   <textarea id="text" placeholder="Nhắn gì đó cho người ấy..." maxlength="1000"></textarea>
+  <label>Động tác khi tới nơi</label>
+  <div id="actions"></div>
   <button id="send">Gửi</button>
   <ul id="sent"></ul>
 </section>
@@ -48,18 +56,20 @@
     <label>Tên của bạn</label><input id="name" maxlength="32">
     <label>Nhân vật của bạn (người kia sẽ thấy con này)</label>
     <select id="character"><option value="bubu">Bubu (gấu trúc trắng)</option><option value="dudu">Dudu (gấu nâu)</option></select>
+    <label class="check"><input type="checkbox" id="isMuted"> Tắt âm thanh</label>
     <button id="save">Lưu và kết nối</button>
     <div class="hint" id="petsFolder"></div>
   </details>
 </section>
 
 <script>
-  const { invoke } = window.__TAURI__.core;
+  const { invoke, convertFileSrc } = window.__TAURI__.core;
   const { listen } = window.__TAURI__.event;
   window.bubu = {
     getState: () => invoke('get_state'),
     saveSettings: (input) => invoke('save_settings', { input }),
-    sendMessage: (text) => invoke('send_message', { text }),
+    sendMessage: (text, action) => invoke('send_message', { text, action }),
+    listActions: (character) => invoke('list_actions', { character }),
     installUpdate: () => invoke('install_update'),
     onState: (callback) => listen('app:state', ({ payload }) => callback(payload))
   };
@@ -79,6 +89,29 @@
   const fields = ['serverUrl', 'room', 'name', 'character'];
   const element = (id) => document.getElementById(id);
   let filled = false;
+  let actionsCharacter = null;
+  let defaultActionId = null;
+  let selectedActionId = null;
+
+  function selectAction(id) {
+    selectedActionId = id;
+    for (const image of element('actions').children) image.classList.toggle('selected', image.dataset.id === id);
+  }
+
+  async function loadActions(character) {
+    actionsCharacter = character;
+    const { defaultId, actions } = await window.bubu.listActions(character);
+    defaultActionId = defaultId;
+    element('actions').replaceChildren(...actions.map((action) => {
+      const image = document.createElement('img');
+      image.src = convertFileSrc(action.path);
+      image.loading = 'lazy';
+      image.dataset.id = action.id;
+      image.addEventListener('click', () => selectAction(action.id));
+      return image;
+    }));
+    selectAction(defaultId);
+  }
 
   function render(state) {
     const statusElement = element('status');
@@ -102,9 +135,11 @@
       row.querySelector('.state').textContent = sentLabels[item.state] || item.state;
       return row;
     }));
+    if (state.settings.character !== actionsCharacter) loadActions(state.settings.character);
     element('petsFolder').textContent = `Thêm GIF/WebP vào: ${state.petsFolder}/<bubu|dudu|couple>/<idle|walk>/`;
     if (!filled) {
       for (const field of fields) element(field).value = state.settings[field];
+      element('isMuted').checked = state.settings.isMuted;
       element('settingsBox').open = !state.configured;
       filled = true;
     }
@@ -112,7 +147,10 @@
 
   async function send() {
     const text = element('text').value;
-    if (await window.bubu.sendMessage(text)) element('text').value = '';
+    if (await window.bubu.sendMessage(text, selectedActionId)) {
+      element('text').value = '';
+      selectAction(defaultActionId);
+    }
   }
 
   element('send').addEventListener('click', send);
@@ -125,6 +163,7 @@
   });
   element('save').addEventListener('click', async () => {
     const next = Object.fromEntries(fields.map((field) => [field, element(field).value]));
+    next.isMuted = element('isMuted').checked;
     render(await window.bubu.saveSettings(next));
     element('settingsBox').open = false;
   });

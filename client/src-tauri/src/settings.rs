@@ -20,6 +20,7 @@ pub struct Settings {
     pub name: String,
     pub character: String,
     pub user_id: String,
+    pub is_muted: bool,
 }
 
 impl Default for Settings {
@@ -30,6 +31,7 @@ impl Default for Settings {
             name: String::new(),
             character: CHARACTERS[0].into(),
             user_id: uuid::Uuid::new_v4().to_string(),
+            is_muted: false,
         }
     }
 }
@@ -47,6 +49,7 @@ pub struct SettingsInput {
     room: String,
     name: String,
     character: String,
+    is_muted: bool,
 }
 
 fn settings_path(app: &AppHandle) -> PathBuf {
@@ -88,6 +91,7 @@ pub fn save_settings(app: AppHandle, input: SettingsInput) -> AppView {
         shared.settings.server_url = input.server_url.trim().into();
         shared.settings.room = input.room.trim().into();
         shared.settings.name = input.name.trim().into();
+        shared.settings.is_muted = input.is_muted;
         shared.settings.character = if CHARACTERS.contains(&input.character.as_str()) {
             input.character
         } else {

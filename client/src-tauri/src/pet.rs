@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
@@ -13,39 +13,83 @@ use crate::state::{AppState, HitRect, Message};
 const PET_WINDOW: &str = "pet";
 const COUPLE_FOLDER: &str = "couple";
 const SPRITE_EXTENSIONS: [&str; 5] = ["gif", "webp", "png", "apng", "svg"];
+const SOUND_EXTENSIONS: [&str; 4] = ["mp3", "m4a", "wav", "ogg"];
+const DEFAULT_ACTIONS: [(&str, &str); 2] = [("bubu", "bubu/idle/bubu-2-26.webp"), ("dudu", "dudu/idle/dudu-1-31.webp")];
 const HIT_TEST_INTERVAL: Duration = Duration::from_millis(30);
 
 #[derive(Clone, Serialize)]
 struct Sprites {
     idle: Option<String>,
     walk: Option<String>,
+    action: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
-struct ShowPayload {
+#[serde(rename_all = "camelCase")]
+struct PetPayload {
     messages: Vec<Message>,
     sprites: Sprites,
+    sound: Option<String>,
+    is_muted: bool,
+}
+
+#[derive(Serialize)]
+pub struct ActionOption {
+    id: String,
+    path: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionList {
+    default_id: String,
+    actions: Vec<ActionOption>,
 }
 
 fn pet_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(PET_WINDOW)
 }
 
-fn list_sprites(app: &AppHandle, group: &str, pose: &str) -> Vec<PathBuf> {
-    let mut folders = vec![settings::user_pets_dir(app).join(group).join(pose)];
+fn asset_dirs(app: &AppHandle, kind: &str) -> Vec<PathBuf> {
+    let mut dirs = vec![settings::user_pets_dir(app).with_file_name(kind)];
     if let Ok(resources) = app.path().resource_dir() {
-        folders.push(resources.join("pets").join(group).join(pose));
+        dirs.push(resources.join(kind));
     }
-    folders
+    dirs
+}
+
+fn has_extension(path: &Path, extensions: &[&str]) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extensions.contains(&extension.to_lowercase().as_str()))
+}
+
+fn list_files(folder: &Path, extensions: &[&str]) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = fs::read_dir(folder)
+        .map(|entries| entries.filter_map(|entry| entry.ok().map(|entry| entry.path())).collect())
+        .unwrap_or_default();
+    files.retain(|path| path.is_file() && has_extension(path, extensions));
+    files.sort();
+    files
+}
+
+fn list_sprites(app: &AppHandle, group: &str, pose: &str) -> Vec<(String, PathBuf)> {
+    asset_dirs(app, "pets")
         .iter()
-        .filter_map(|folder| fs::read_dir(folder).ok())
-        .flat_map(|entries| entries.filter_map(|entry| entry.ok().map(|entry| entry.path())))
-        .filter(|path| {
-            path.extension()
-                .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| SPRITE_EXTENSIONS.contains(&extension.to_lowercase().as_str()))
+        .flat_map(|dir| list_files(&dir.join(group).join(pose), &SPRITE_EXTENSIONS))
+        .filter_map(|path| {
+            let name = path.file_name()?.to_str()?.to_string();
+            Some((format!("{group}/{pose}/{name}"), path))
         })
         .collect()
+}
+
+fn path_string(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+fn pick_random<T: Clone>(items: &[T]) -> Option<T> {
+    (!items.is_empty()).then(|| items[rand::random_range(0..items.len())].clone())
 }
 
 fn pick_sprite(app: &AppHandle, character: &str, pose: &str) -> Option<String> {
@@ -53,11 +97,40 @@ fn pick_sprite(app: &AppHandle, character: &str, pose: &str) -> Option<String> {
     if pose == "idle" {
         pool.extend(list_sprites(app, COUPLE_FOLDER, pose));
     }
-    if pool.is_empty() {
+    pick_random(&pool).map(|(_, path)| path_string(&path))
+}
+
+fn pick_sound(app: &AppHandle) -> Option<String> {
+    let sounds: Vec<PathBuf> = asset_dirs(app, "sounds").iter().flat_map(|dir| list_files(dir, &SOUND_EXTENSIONS)).collect();
+    pick_random(&sounds).map(|path| path_string(&path))
+}
+
+fn default_action(character: &str) -> String {
+    DEFAULT_ACTIONS
+        .iter()
+        .find(|(name, _)| *name == character)
+        .map_or(DEFAULT_ACTIONS[0].1, |(_, id)| id)
+        .to_string()
+}
+
+fn find_action(app: &AppHandle, id: &str) -> Option<String> {
+    let parts: Vec<&str> = id.split('/').collect();
+    if parts.len() != 3 || parts.iter().any(|part| part.is_empty() || part.starts_with('.')) {
         return None;
     }
-    let index = rand::random_range(0..pool.len());
-    Some(pool[index].to_string_lossy().into_owned())
+    asset_dirs(app, "pets")
+        .iter()
+        .map(|dir| dir.join(parts[0]).join(parts[1]).join(parts[2]))
+        .find(|path| path.is_file() && has_extension(path, &SPRITE_EXTENSIONS))
+        .map(|path| path_string(&path))
+}
+
+fn resolve_action(app: &AppHandle, message: &Message) -> Option<String> {
+    message
+        .action
+        .as_deref()
+        .and_then(|id| find_action(app, id))
+        .or_else(|| find_action(app, &default_action(&message.character)))
 }
 
 fn cover_work_area(window: &WebviewWindow) {
@@ -70,8 +143,12 @@ fn cover_work_area(window: &WebviewWindow) {
 
 pub fn receive(app: &AppHandle, message: Message) {
     let Some(window) = pet_window(app) else { return };
-    let character = message.character.clone();
-    let (should_show, messages) = {
+    let sprites = Sprites {
+        idle: pick_sprite(app, &message.character, "idle"),
+        walk: pick_sprite(app, &message.character, "walk"),
+        action: resolve_action(app, &message),
+    };
+    let (should_show, messages, is_muted) = {
         let state = app.state::<AppState>();
         let mut shared = state.shared.lock().unwrap();
         if shared.inbox.iter().any(|item| item.id == message.id) {
@@ -80,21 +157,27 @@ pub fn receive(app: &AppHandle, message: Message) {
         shared.inbox.push(message);
         let should_show = !shared.is_pet_visible;
         shared.is_pet_visible = true;
-        (should_show, shared.inbox.clone())
+        (should_show, shared.inbox.clone(), shared.settings.is_muted)
     };
-
+    let payload = PetPayload { messages, sprites, sound: pick_sound(app), is_muted };
     if !should_show {
-        let _ = window.emit_to(PET_WINDOW, "pet:inbox", messages);
+        let _ = window.emit_to(PET_WINDOW, "pet:inbox", payload);
         return;
     }
-    let sprites = Sprites {
-        idle: pick_sprite(app, &character, "idle"),
-        walk: pick_sprite(app, &character, "walk"),
-    };
     cover_work_area(&window);
     let _ = window.set_ignore_cursor_events(true);
     let _ = window.show();
-    let _ = window.emit_to(PET_WINDOW, "pet:show", ShowPayload { messages, sprites });
+    let _ = window.emit_to(PET_WINDOW, "pet:show", payload);
+}
+
+#[tauri::command]
+pub fn list_actions(app: AppHandle, character: String) -> ActionList {
+    let mut sprites = list_sprites(&app, &character, "idle");
+    sprites.extend(list_sprites(&app, COUPLE_FOLDER, "idle"));
+    ActionList {
+        default_id: default_action(&character),
+        actions: sprites.into_iter().map(|(id, path)| ActionOption { id, path: path_string(&path) }).collect(),
+    }
 }
 
 pub fn start_hit_testing(app: AppHandle) {

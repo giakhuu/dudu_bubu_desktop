@@ -8,18 +8,13 @@
   #actor { position: absolute; left: 0; top: 0; width: 130px; height: 130px; will-change: transform; }
   #pet { position: absolute; inset: 0; cursor: pointer; }
   #sprite { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
-  #actor.facing-left #sprite { transform: scaleX(-1); }
   #actor.bob #sprite { animation: bob .35s ease-in-out infinite alternate; }
-  #actor.facing-left.bob #sprite { animation-name: bob-left; }
   @keyframes bob { from { transform: translateY(0) rotate(-4deg); } to { transform: translateY(-8px) rotate(4deg); } }
-  @keyframes bob-left { from { transform: scaleX(-1) translateY(0) rotate(-4deg); } to { transform: scaleX(-1) translateY(-8px) rotate(4deg); } }
   #badge { position: absolute; top: 4px; right: 6px; min-width: 22px; height: 22px; border-radius: 11px; background: #e5484d;
     color: #fff; font-size: 13px; font-weight: 700; display: grid; place-items: center; padding: 0 5px; box-sizing: border-box; }
   #bubble { position: absolute; width: max-content; max-width: 260px; max-height: 150px; display: flex; flex-direction: column;
     gap: 6px; background: #fffaf3; border: 2px solid #8a5a3b; border-radius: 14px; padding: 10px;
-    box-shadow: 0 4px 12px rgba(0,0,0,.2); bottom: calc(100% + 6px); right: 0; }
-  #actor.top #bubble { bottom: auto; top: calc(100% + 6px); }
-  #actor.left #bubble { right: auto; left: 0; }
+    box-shadow: 0 4px 12px rgba(0,0,0,.2); bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); }
   #list { overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
   .message { font-size: 14px; color: #3b2a20; white-space: pre-wrap; word-break: break-word; }
   .meta { font-size: 11px; color: #9c7a62; }
@@ -38,16 +33,26 @@
   const { listen } = window.__TAURI__.event;
   const WALK_SPEED = 420;
   const EDGE_MARGIN = 12;
+  const ACTION_MILLIS = 2600;
   const actor = document.getElementById('actor');
+  const pet = document.getElementById('pet');
   const sprite = document.getElementById('sprite');
   const badge = document.getElementById('badge');
   const bubble = document.getElementById('bubble');
   const list = document.getElementById('list');
-  let sprites = { idle: null, walk: null };
+  let sprites = { idle: null, walk: null, action: null };
+  let sound = null;
+  let isMuted = false;
   let messages = [];
   let corner = { right: true, bottom: true };
+  let phase = 'hidden';
   let walking = null;
-  let isLeaving = false;
+  let flow = 0;
+
+  function centerPoint() {
+    const size = actor.offsetWidth;
+    return { x: (window.innerWidth - size) / 2, y: (window.innerHeight - size) / 2 + size / 2 };
+  }
 
   function cornerPoint() {
     const size = actor.offsetWidth;
@@ -58,7 +63,7 @@
   }
 
   function offscreenPoint() {
-    return { x: corner.right ? window.innerWidth + EDGE_MARGIN : -actor.offsetWidth - EDGE_MARGIN, y: cornerPoint().y };
+    return { x: corner.right ? window.innerWidth + EDGE_MARGIN : -actor.offsetWidth - EDGE_MARGIN, y: centerPoint().y };
   }
 
   function currentPoint() {
@@ -70,44 +75,87 @@
     actor.style.transform = `translate(${point.x}px, ${point.y}px)`;
   }
 
-  function renderSprite() {
-    const path = (walking && sprites.walk) || sprites.idle;
+  function showSprite(pose) {
+    const path = sprites[pose] || sprites.idle;
     const source = path ? convertFileSrc(path) : '';
     if (sprite.getAttribute('src') !== source) sprite.src = source;
-    actor.classList.toggle('bob', Boolean(walking) && !sprites.walk);
+    actor.classList.toggle('bob', pose === 'walk' && !sprites.walk);
   }
 
   function reportHitRects() {
-    const rects = walking ? [] : [actor.querySelector('#pet'), bubble]
-      .filter((element) => !element.classList.contains('hidden'))
-      .map((element) => {
-        const rect = element.getBoundingClientRect();
-        return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
-      });
+    const elements = phase === 'waiting' ? [pet] : phase === 'reading' ? [pet, bubble] : [];
+    const rects = elements.map((element) => {
+      const rect = element.getBoundingClientRect();
+      return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+    });
     invoke('set_hit_rects', { rects });
   }
 
-  function walkTo(target, onArrive) {
+  function setPhase(next) {
+    phase = next;
+    bubble.classList.toggle('hidden', phase !== 'reading');
+    renderMessages();
+  }
+
+  function walkTo(target, nextPhase, onArrive) {
+    const token = ++flow;
     const from = currentPoint();
     if (walking) walking.cancel();
     place(from);
-    actor.classList.toggle('facing-left', target.x < from.x);
-    const duration = (Math.hypot(target.x - from.x, target.y - from.y) / WALK_SPEED) * 1000;
+    setPhase(nextPhase);
+    showSprite('walk');
+    const duration = Math.max((Math.hypot(target.x - from.x, target.y - from.y) / WALK_SPEED) * 1000, 1);
     walking = actor.animate(
       [{ transform: `translate(${from.x}px, ${from.y}px)` }, { transform: `translate(${target.x}px, ${target.y}px)` }],
-      { duration: Math.max(duration, 1), easing: 'linear' }
+      { duration, easing: 'linear' }
     );
-    renderSprite();
-    reportHitRects();
-    const animation = walking;
-    animation.onfinish = () => {
-      if (walking !== animation) return;
+    walking.onfinish = () => {
+      if (token !== flow) return;
       place(target);
       walking = null;
-      actor.classList.remove('facing-left');
-      renderSprite();
-      onArrive();
+      onArrive(token);
     };
+  }
+
+  function playSound() {
+    if (isMuted || !sound) return;
+    new Audio(convertFileSrc(sound)).play().catch(() => {});
+  }
+
+  function act() {
+    showSprite('action');
+    playSound();
+  }
+
+  function wait() {
+    setPhase('waiting');
+    showSprite('idle');
+  }
+
+  function introduce() {
+    walkTo(centerPoint(), 'arriving', (token) => {
+      setPhase('acting');
+      act();
+      setTimeout(() => {
+        if (token === flow) walkTo(cornerPoint(), 'arriving', wait);
+      }, ACTION_MILLIS);
+    });
+  }
+
+  function read() {
+    walkTo(centerPoint(), 'arriving', () => {
+      setPhase('reading');
+      act();
+    });
+  }
+
+  function leave() {
+    invoke('dismiss');
+    messages = [];
+    walkTo(offscreenPoint(), 'leaving', () => {
+      setPhase('hidden');
+      invoke('pet_hidden');
+    });
   }
 
   function renderMessages() {
@@ -120,50 +168,38 @@
       return item;
     }));
     badge.textContent = messages.length;
-    badge.classList.toggle('hidden', !messages.length || !bubble.classList.contains('hidden'));
-    if (!messages.length) bubble.classList.add('hidden');
+    badge.classList.toggle('hidden', !messages.length || phase === 'reading');
     reportHitRects();
   }
 
-  function arrive() {
-    isLeaving = false;
-    walkTo(cornerPoint(), reportHitRects);
+  function applyPayload(payload) {
+    messages = payload.messages;
+    sprites.action = payload.sprites.action;
+    sound = payload.sound;
+    isMuted = payload.isMuted;
   }
 
   listen('pet:show', ({ payload }) => {
-    messages = payload.messages;
+    applyPayload(payload);
     sprites = payload.sprites;
     corner = { right: Math.random() < 0.5, bottom: Math.random() < 0.5 };
-    actor.classList.toggle('top', !corner.bottom);
-    actor.classList.toggle('left', !corner.right);
-    bubble.classList.add('hidden');
     if (walking) walking.cancel();
     walking = null;
     place(offscreenPoint());
-    renderMessages();
-    arrive();
+    introduce();
   });
 
   listen('pet:inbox', ({ payload }) => {
-    messages = payload;
-    renderMessages();
-    if (isLeaving) arrive();
+    applyPayload(payload);
+    if (phase === 'leaving') introduce();
+    else renderMessages();
   });
 
-  document.getElementById('pet').addEventListener('click', () => {
-    if (walking || !messages.length) return;
-    bubble.classList.toggle('hidden');
-    renderMessages();
+  pet.addEventListener('click', () => {
+    if (phase === 'waiting') read();
   });
 
-  document.getElementById('hide').addEventListener('click', () => {
-    bubble.classList.add('hidden');
-    messages = [];
-    renderMessages();
-    isLeaving = true;
-    invoke('dismiss');
-    walkTo(offscreenPoint(), () => invoke('pet_hidden'));
-  });
+  document.getElementById('hide').addEventListener('click', leave);
 </script>
 </body>
 </html>
