@@ -4,12 +4,13 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
 
 use crate::state::AppState;
-use crate::updater;
+use crate::{connection, pet, updater};
 
 const TRAY_ID: &str = "main";
 const MAIN_WINDOW: &str = "main";
 const MAIN_WINDOW_WIDTH: f64 = 380.0;
 const MAIN_WINDOW_HEIGHT: f64 = 760.0;
+const POKE_TEXT: &str = "Nhớ quá 💕";
 
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::new(app)?;
@@ -26,6 +27,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         menu.append(&MenuItem::with_id(app, "update", format!("Cập nhật lên v{version}"), true, None::<&str>)?)?;
         menu.append(&PredefinedMenuItem::separator(app)?)?;
     }
+    menu.append(&MenuItem::with_id(app, "poke", "Gửi tim cho người ấy 💕", true, None::<&str>)?)?;
     menu.append(&MenuItem::with_id(app, "open", "Mở BubuDudu", true, None::<&str>)?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     let quit_label = format!("Thoát (v{})", app.package_info().version);
@@ -40,6 +42,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .menu(&build_menu(app)?)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
+            "poke" => poke(app),
             "open" => show_main_window(app),
             "update" => updater::install(app.clone()),
             "quit" => app.exit(0),
@@ -52,6 +55,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         })
         .build(app)?;
     Ok(())
+}
+
+fn poke(app: &AppHandle) {
+    let character = app.state::<AppState>().shared.lock().unwrap().settings.character.clone();
+    let action = pet::random_action(app, &character);
+    connection::send_message(app.clone(), POKE_TEXT.into(), action);
 }
 
 pub fn refresh_menu(app: &AppHandle) {
