@@ -1,6 +1,3 @@
-const http = require('http');
-const fs = require('fs');
-const path = require('path');
 const { WebSocketServer } = require('ws');
 
 const PORT = Number(process.env.PORT) || 8787;
@@ -9,8 +6,6 @@ const MAX_ROOM_LENGTH = 64;
 const MAX_NAME_LENGTH = 32;
 const HEARTBEAT_MILLIS = 30000;
 const CHARACTERS = ['bubu', 'dudu'];
-const UPDATES_DIR = path.join(__dirname, 'updates');
-const UPDATES_PREFIX = '/updates/';
 
 const rooms = new Map();
 
@@ -88,19 +83,7 @@ function handleClose(socket) {
   if (partner) send(partner.socket, { type: 'partner', partner: publicProfile(member) });
 }
 
-function serveUpdate(request, response) {
-  const name = decodeURIComponent(new URL(request.url, 'http://localhost').pathname.slice(UPDATES_PREFIX.length));
-  const file = path.join(UPDATES_DIR, path.basename(name));
-  if (request.method !== 'GET' || !request.url.startsWith(UPDATES_PREFIX) || !name || !fs.existsSync(file)) {
-    response.writeHead(404).end();
-    return;
-  }
-  response.writeHead(200, { 'Content-Length': fs.statSync(file).size, 'Cache-Control': 'no-store' });
-  fs.createReadStream(file).pipe(response);
-}
-
-const httpServer = http.createServer(serveUpdate);
-const server = new WebSocketServer({ server: httpServer, maxPayload: 16 * 1024 });
+const server = new WebSocketServer({ port: PORT, maxPayload: 16 * 1024 });
 
 server.on('connection', (socket) => {
   socket.isAlive = true;
@@ -125,4 +108,4 @@ setInterval(() => {
   }
 }, HEARTBEAT_MILLIS);
 
-httpServer.listen(PORT, () => console.log(`BubuDudu server listening on ws://0.0.0.0:${PORT}`));
+console.log(`BubuDudu server listening on ws://0.0.0.0:${PORT}`);

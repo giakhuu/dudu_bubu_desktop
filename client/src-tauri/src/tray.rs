@@ -1,0 +1,75 @@
+use tauri::image::Image;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
+
+use crate::state::AppState;
+use crate::updater;
+
+const TRAY_ID: &str = "main";
+const MAIN_WINDOW: &str = "main";
+const MAIN_WINDOW_WIDTH: f64 = 380.0;
+const MAIN_WINDOW_HEIGHT: f64 = 600.0;
+
+fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let menu = Menu::new(app)?;
+    let update_version = app
+        .state::<AppState>()
+        .shared
+        .lock()
+        .unwrap()
+        .update
+        .as_ref()
+        .filter(|update| update.state == "available")
+        .map(|update| update.version.clone());
+    if let Some(version) = update_version {
+        menu.append(&MenuItem::with_id(app, "update", format!("Cập nhật lên v{version}"), true, None::<&str>)?)?;
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+    }
+    menu.append(&MenuItem::with_id(app, "open", "Mở BubuDudu", true, None::<&str>)?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    let quit_label = format!("Thoát (v{})", app.package_info().version);
+    menu.append(&MenuItem::with_id(app, "quit", quit_label, true, None::<&str>)?)?;
+    Ok(menu)
+}
+
+pub fn create(app: &AppHandle) -> tauri::Result<()> {
+    TrayIconBuilder::with_id(TRAY_ID)
+        .icon(Image::from_bytes(include_bytes!("../../assets/tray.png"))?)
+        .tooltip("BubuDudu")
+        .menu(&build_menu(app)?)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => show_main_window(app),
+            "update" => updater::install(app.clone()),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                show_main_window(tray.app_handle());
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
+pub fn refresh_menu(app: &AppHandle) {
+    if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY_ID), build_menu(app)) {
+        let _ = tray.set_menu(Some(menu));
+    }
+}
+
+pub fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
+    let _ = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("app.html".into()))
+        .title("BubuDudu")
+        .inner_size(MAIN_WINDOW_WIDTH, MAIN_WINDOW_HEIGHT)
+        .resizable(false)
+        .focused(true)
+        .build();
+}

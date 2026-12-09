@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; user-select: none;
+    -webkit-user-select: none; font-family: -apple-system, "Segoe UI", sans-serif; }
+  #actor { position: absolute; left: 0; top: 0; width: 130px; height: 130px; will-change: transform; }
+  #pet { position: absolute; inset: 0; cursor: pointer; }
+  #sprite { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+  #actor.facing-left #sprite { transform: scaleX(-1); }
+  #actor.bob #sprite { animation: bob .35s ease-in-out infinite alternate; }
+  #actor.facing-left.bob #sprite { animation-name: bob-left; }
+  @keyframes bob { from { transform: translateY(0) rotate(-4deg); } to { transform: translateY(-8px) rotate(4deg); } }
+  @keyframes bob-left { from { transform: scaleX(-1) translateY(0) rotate(-4deg); } to { transform: scaleX(-1) translateY(-8px) rotate(4deg); } }
+  #badge { position: absolute; top: 4px; right: 6px; min-width: 22px; height: 22px; border-radius: 11px; background: #e5484d;
+    color: #fff; font-size: 13px; font-weight: 700; display: grid; place-items: center; padding: 0 5px; box-sizing: border-box; }
+  #bubble { position: absolute; width: max-content; max-width: 260px; max-height: 150px; display: flex; flex-direction: column;
+    gap: 6px; background: #fffaf3; border: 2px solid #8a5a3b; border-radius: 14px; padding: 10px;
+    box-shadow: 0 4px 12px rgba(0,0,0,.2); bottom: calc(100% + 6px); right: 0; }
+  #actor.top #bubble { bottom: auto; top: calc(100% + 6px); }
+  #actor.left #bubble { right: auto; left: 0; }
+  #list { overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+  .message { font-size: 14px; color: #3b2a20; white-space: pre-wrap; word-break: break-word; }
+  .meta { font-size: 11px; color: #9c7a62; }
+  #hide { align-self: flex-end; border: 0; border-radius: 10px; padding: 5px 14px; background: #8a5a3b; color: #fff;
+    font-size: 13px; cursor: pointer; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div id="actor">
+  <div id="bubble" class="hidden"><div id="list"></div><button id="hide">Ẩn</button></div>
+  <div id="pet"><img id="sprite" alt=""><span id="badge" class="hidden"></span></div>
+</div>
+<script>
+  const { invoke, convertFileSrc } = window.__TAURI__.core;
+  const { listen } = window.__TAURI__.event;
+  const WALK_SPEED = 420;
+  const EDGE_MARGIN = 12;
+  const actor = document.getElementById('actor');
+  const sprite = document.getElementById('sprite');
+  const badge = document.getElementById('badge');
+  const bubble = document.getElementById('bubble');
+  const list = document.getElementById('list');
+  let sprites = { idle: null, walk: null };
+  let messages = [];
+  let corner = { right: true, bottom: true };
+  let walking = null;
+  let isLeaving = false;
+
+  function cornerPoint() {
+    const size = actor.offsetWidth;
+    return {
+      x: corner.right ? window.innerWidth - size - EDGE_MARGIN : EDGE_MARGIN,
+      y: corner.bottom ? window.innerHeight - size - EDGE_MARGIN : EDGE_MARGIN
+    };
+  }
+
+  function offscreenPoint() {
+    return { x: corner.right ? window.innerWidth + EDGE_MARGIN : -actor.offsetWidth - EDGE_MARGIN, y: cornerPoint().y };
+  }
+
+  function currentPoint() {
+    const rect = actor.getBoundingClientRect();
+    return { x: rect.left, y: rect.top };
+  }
+
+  function place(point) {
+    actor.style.transform = `translate(${point.x}px, ${point.y}px)`;
+  }
+
+  function renderSprite() {
+    const path = (walking && sprites.walk) || sprites.idle;
+    const source = path ? convertFileSrc(path) : '';
+    if (sprite.getAttribute('src') !== source) sprite.src = source;
+    actor.classList.toggle('bob', Boolean(walking) && !sprites.walk);
+  }
+
+  function reportHitRects() {
+    const rects = walking ? [] : [actor.querySelector('#pet'), bubble]
+      .filter((element) => !element.classList.contains('hidden'))
+      .map((element) => {
+        const rect = element.getBoundingClientRect();
+        return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+      });
+    invoke('set_hit_rects', { rects });
+  }
+
+  function walkTo(target, onArrive) {
+    const from = currentPoint();
+    if (walking) walking.cancel();
+    place(from);
+    actor.classList.toggle('facing-left', target.x < from.x);
+    const duration = (Math.hypot(target.x - from.x, target.y - from.y) / WALK_SPEED) * 1000;
+    walking = actor.animate(
+      [{ transform: `translate(${from.x}px, ${from.y}px)` }, { transform: `translate(${target.x}px, ${target.y}px)` }],
+      { duration: Math.max(duration, 1), easing: 'linear' }
+    );
+    renderSprite();
+    reportHitRects();
+    const animation = walking;
+    animation.onfinish = () => {
+      if (walking !== animation) return;
+      place(target);
+      walking = null;
+      actor.classList.remove('facing-left');
+      renderSprite();
+      onArrive();
+    };
+  }
+
+  function renderMessages() {
+    list.replaceChildren(...messages.map((message) => {
+      const item = document.createElement('div');
+      const time = new Date(message.sentAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      item.innerHTML = '<div class="meta"></div><div class="message"></div>';
+      item.querySelector('.meta').textContent = `${message.from} · ${time}`;
+      item.querySelector('.message').textContent = message.text;
+      return item;
+    }));
+    badge.textContent = messages.length;
+    badge.classList.toggle('hidden', !messages.length || !bubble.classList.contains('hidden'));
+    if (!messages.length) bubble.classList.add('hidden');
+    reportHitRects();
+  }
+
+  function arrive() {
+    isLeaving = false;
+    walkTo(cornerPoint(), reportHitRects);
+  }
+
+  listen('pet:show', ({ payload }) => {
+    messages = payload.messages;
+    sprites = payload.sprites;
+    corner = { right: Math.random() < 0.5, bottom: Math.random() < 0.5 };
+    actor.classList.toggle('top', !corner.bottom);
+    actor.classList.toggle('left', !corner.right);
+    bubble.classList.add('hidden');
+    if (walking) walking.cancel();
+    walking = null;
+    place(offscreenPoint());
+    renderMessages();
+    arrive();
+  });
+
+  listen('pet:inbox', ({ payload }) => {
+    messages = payload;
+    renderMessages();
+    if (isLeaving) arrive();
+  });
+
+  document.getElementById('pet').addEventListener('click', () => {
+    if (walking || !messages.length) return;
+    bubble.classList.toggle('hidden');
+    renderMessages();
+  });
+
+  document.getElementById('hide').addEventListener('click', () => {
+    bubble.classList.add('hidden');
+    messages = [];
+    renderMessages();
+    isLeaving = true;
+    invoke('dismiss');
+    walkTo(offscreenPoint(), () => invoke('pet_hidden'));
+  });
+</script>
+</body>
+</html>
