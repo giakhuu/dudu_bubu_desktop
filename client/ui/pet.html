@@ -90,7 +90,7 @@
   }
 
   function reportHitRects() {
-    const elements = phase === 'waiting' ? [pet] : phase === 'reading' ? [pet, bubble] : [];
+    const elements = phase === 'waiting' || phase === 'acting' ? [pet] : phase === 'reading' ? [pet, bubble] : [];
     const rects = elements.map((element) => {
       const rect = element.getBoundingClientRect();
       return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
@@ -149,11 +149,15 @@
     });
   }
 
+  function showMessages() {
+    setPhase('reading');
+    invoke('focus_pet').then(() => replyText.focus());
+  }
+
   function read() {
     walkTo(centerPoint(), 'arriving', () => {
-      setPhase('reading');
       act();
-      invoke('focus_pet').then(() => replyText.focus());
+      showMessages();
     });
   }
 
@@ -207,6 +211,10 @@
 
   pet.addEventListener('click', () => {
     if (phase === 'waiting') read();
+    else if (phase === 'acting') {
+      flow++;
+      showMessages();
+    }
   });
 
   document.getElementById('hide').addEventListener('click', leave);
